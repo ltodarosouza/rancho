@@ -2,16 +2,15 @@
 
 import {
   AlertTriangle,
-  ArrowRight,
   BarChart3,
   Bot,
+  Check,
+  CheckCheck,
   ChevronDown,
   ChevronRight,
   Database,
   Droplets,
   Home,
-  Loader2,
-  MessageCircle,
   Minus,
   PackageOpen,
   PawPrint,
@@ -21,17 +20,18 @@ import {
   Scale,
   Search,
   Send,
+  Sparkles,
   Trash2,
   TrendingUp,
   Users,
   Wallet,
   X
 } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   INITIAL_DEMO_STORE
 } from "@/lib/marketing/demo-store";
+import { runDemoBot, type DemoBotAction, type DemoBotCard } from "@/lib/marketing/demo-bot-mock";
 
 /* ═══════════════════════════════════════════════════════
    DEMO DATA
@@ -75,80 +75,120 @@ const PRODUCTION_DATA = [
 const CATEGORIES = ["Todos", "Vaca", "Touro", "Bezerra", "Novilha", "Bezerro"];
 
 /* ═══════════════════════════════════════════════════════
-   BOT DEMO — suggested messages with pre-computed answers
+   BOT DEMO — mensagens sugeridas (respondidas pelo bot simulado)
    ═══════════════════════════════════════════════════════ */
 
-type BotExample = { label: string; text: string; answer: string };
+type BotExample = { label: string; emoji: string; text: string };
 
 const BOT_EXAMPLES: BotExample[] = [
-  {
-    label: "Produção",
-    text: "Mimosa deu 28 litros hoje",
-    answer: "Entendi: registrar 28 litros de leite para Mimosa (B-001) hoje.\n\n1 - Confirmar  2 - Corrigir"
-  },
-  {
-    label: "Estoque",
-    text: "comprei 10 sacos de ração por 800 reais",
-    answer: "Encontrei a ração no estoque. Vou registrar a entrada de 10 sacos e a despesa de R$ 800,00.\n\n1 - Confirmar  2 - Corrigir"
-  },
-  {
-    label: "Reprodução",
-    text: "a vaca Mimosa pariu uma bezerra hoje",
-    answer: "Registrando parto da Mimosa (B-001). Qual o identificador da cria? Exemplo: B-050"
-  },
-  {
-    label: "Financeiro",
-    text: "qual o saldo do mês?",
-    answer: "Financeiro do mês:\n• Entradas: R$ 8.420,00\n• Saídas: R$ 4.140,00\n• Saldo: R$ 4.280,00"
-  },
-  {
-    label: "Consulta",
-    text: "quantos litros produziram hoje?",
-    answer: "Produção de hoje: 59 litros\n• Mimosa (B-001): 28L\n• Estrela (B-012): 31L"
-  }
+  { label: "Produção", emoji: "🥛", text: "Mimosa deu 28 litros hoje" },
+  { label: "Compra", emoji: "📦", text: "Comprei 10 sacos de ração por 800 reais" },
+  { label: "Parto", emoji: "🐄", text: "A Branquinha pariu uma bezerra" },
+  { label: "Saldo", emoji: "💰", text: "Qual o saldo do mês?" },
+  { label: "Vacina", emoji: "💉", text: "Vacinei a Mimosa e a Estrela" },
+  { label: "Consulta", emoji: "📊", text: "Quantos litros produziram hoje?" },
+  { label: "Uso", emoji: "📉", text: "Usei 3 sacos de ração" },
+  { label: "Venda", emoji: "🧾", text: "Vendi 300 litros de leite por 750" },
+  { label: "Pesagem", emoji: "⚖️", text: "Aurora pesou 92 kg" },
+  { label: "Despesa", emoji: "🩺", text: "Paguei 350 de veterinário" },
+  { label: "Estoque", emoji: "🗂️", text: "Como está o estoque?" },
+  { label: "Ficha", emoji: "🔎", text: "Me mostra a ficha da Luna" }
 ];
 
 /* ═══════════════════════════════════════════════════════
    BOT LANDING DEMO
    ═══════════════════════════════════════════════════════ */
 
-type ChatMessage = { role: "user" | "bot"; text: string };
+type ChatMessage = { id: number; role: "user" | "bot"; text: string; time: string; card?: DemoBotCard; quickReplies?: string[]; saved?: boolean };
+type StoreSection = "animals" | "stock" | "production" | "transactions";
 
-const DEMO_FREE_USES = 5;
-const DEMO_FREE_USES_STORAGE_KEY = "rancho-landing-demo-free-uses";
+const CARD_TONES: Record<DemoBotCard["tone"], { bar: string; title: string }> = {
+  green: { bar: "bg-emerald-400", title: "text-emerald-300" },
+  blue: { bar: "bg-sky-400", title: "text-sky-300" },
+  amber: { bar: "bg-amber-400", title: "text-amber-300" },
+  red: { bar: "bg-rose-400", title: "text-rose-300" },
+  slate: { bar: "bg-slate-400", title: "text-slate-200" }
+};
 
-function DatabasePanel({ expanded, onToggle, store }: { expanded: boolean; onToggle: () => void; store: DemoStore }) {
+function nowTime() {
+  return new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+const WELCOME_TEXT =
+  "Olá! 👋 Sou o Rancho Bot da Fazenda Modelo.\n\nMe mande mensagens como você mandaria no WhatsApp: produção, compras, partos, vacinas, financeiro… Eu entendo, peço confirmação e salvo no sistema.\n\nToque numa sugestão abaixo ou escreva a sua.";
+
+function BotCard({ card }: { card: DemoBotCard }) {
+  const tone = CARD_TONES[card.tone];
+  return (
+    <div className="mt-2 overflow-hidden rounded-lg border border-white/10 bg-black/20">
+      <div className="flex">
+        <span className={`w-1 shrink-0 ${tone.bar}`} />
+        <div className="min-w-0 flex-1 px-3 py-2">
+          <p className={`text-[11px] font-semibold uppercase tracking-wide ${tone.title}`}>{card.title}</p>
+          <dl className="mt-1.5 space-y-1">
+            {card.rows.map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-3 text-[12px]">
+                <dt className="shrink-0 text-slate-400">{label}</dt>
+                <dd className="text-right font-medium tabular-nums text-slate-100">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {card.footer ? <p className="mt-2 border-t border-white/10 pt-1.5 text-[11px] text-slate-400">{card.footer}</p> : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DatabasePanel({ expanded, onToggle, store, flash }: { expanded: boolean; onToggle: () => void; store: DemoStore; flash: StoreSection[] }) {
+  const sectionClass = (key: StoreSection) =>
+    `-mx-2 rounded-lg px-2 py-1.5 transition-colors duration-700 ${flash.includes(key) ? "bg-emerald-400/15 ring-1 ring-emerald-400/40" : ""}`;
+  const balance = store.transactions.reduce((sum, item) => sum + (item.positive ? item.value : -item.value), 0);
+  const today = store.production.filter((p) => p.date === "Hoje" || p.date === "Agora");
   return (
     <div className="rounded-xl border border-white/10 bg-white/[0.04]">
       <button type="button" onClick={onToggle} className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs font-semibold text-slate-300 lg:cursor-default">
-        <span className="flex items-center gap-2"><Database className="h-3.5 w-3.5 text-emerald-400" /> Dados da fazenda demonstrativa</span>
+        <span className="flex items-center gap-2">
+          <Database className="h-3.5 w-3.5 text-emerald-400" /> Dados da fazenda demonstrativa
+          {flash.length ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> : null}
+        </span>
         <ChevronDown className={`h-3.5 w-3.5 transition lg:hidden ${expanded ? "rotate-180" : ""}`} />
       </button>
-      <div className={`overflow-hidden transition-all duration-300 ${expanded ? "max-h-[500px]" : "max-h-0 lg:max-h-[500px]"}`}>
-        <div className="space-y-3 border-t border-white/10 px-4 py-3 text-[11px]">
-          <div>
-            <p className="mb-1.5 font-semibold text-emerald-300">Animais ({store.animals.length})</p>
-            <div className="space-y-1 text-slate-400">
-              {store.animals.slice(0, 8).map((a) => (
-                <p key={a.code}><span className="text-slate-200">{a.name}</span> ({a.code}) · {a.category} · {a.phase}</p>
+      <div className={`overflow-hidden transition-all duration-300 ${expanded ? "max-h-[640px]" : "max-h-0 lg:max-h-[640px]"}`}>
+        <div className="space-y-1.5 border-t border-white/10 px-4 py-3 text-[11px]">
+          <div className={sectionClass("animals")}>
+            <p className="mb-1 font-semibold text-emerald-300">Animais ({store.animals.length})</p>
+            <div className="space-y-0.5 text-slate-400">
+              {store.animals.slice(0, 7).map((a) => (
+                <p key={a.code}><span className="text-slate-200">{a.name}</span> ({a.code}) · {a.phase}{a.weight ? ` · ${a.weight} kg` : ""}</p>
               ))}
+              {store.animals.length > 7 ? <p className="text-slate-500">+ {store.animals.length - 7} animais</p> : null}
             </div>
           </div>
-          <div>
-            <p className="mb-1.5 font-semibold text-emerald-300">Estoque</p>
-            <div className="space-y-1 text-slate-400">
+          <div className={sectionClass("stock")}>
+            <p className="mb-1 font-semibold text-emerald-300">Estoque</p>
+            <div className="space-y-0.5 text-slate-400">
               {store.stock.map((s) => (
-                <p key={s.name}><span className="text-slate-200">{s.name}</span> · {s.qty} {s.unit}</p>
+                <p key={s.name} className="flex justify-between gap-2">
+                  <span className="text-slate-200">{s.name}</span>
+                  <span className={`tabular-nums ${s.qty <= s.min ? "text-amber-300" : ""}`}>{s.qty} {s.unit}</span>
+                </p>
               ))}
             </div>
           </div>
-          <div>
-            <p className="mb-1.5 font-semibold text-emerald-300">Produção de hoje</p>
-            <p className="text-slate-400">{store.production.slice(0, 4).map((item) => `${item.animal} ${item.liters}L`).join(" · ")} · <span className="text-slate-200">Total {store.production.reduce((sum, item) => sum + item.liters, 0)}L</span></p>
+          <div className={sectionClass("production")}>
+            <p className="mb-1 font-semibold text-emerald-300">Produção de hoje</p>
+            <p className="text-slate-400">
+              {today.slice(0, 4).map((item) => `${item.animal.replace(/ \(.*\)/, "")} ${item.liters}L`).join(" · ")}
+              {" · "}<span className="text-slate-200">Total {today.reduce((sum, item) => sum + item.liters, 0).toLocaleString("pt-BR")}L</span>
+            </p>
           </div>
-          <div>
-            <p className="mb-1.5 font-semibold text-emerald-300">Financeiro</p>
-            <p className="text-slate-400">Saldo: <span className="text-slate-200">R$ {store.transactions.reduce((sum, item) => sum + (item.positive ? item.value : -item.value), 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</span></p>
+          <div className={sectionClass("transactions")}>
+            <p className="mb-1 font-semibold text-emerald-300">Financeiro</p>
+            <p className="text-slate-400">
+              Saldo: <span className={balance >= 0 ? "text-slate-200" : "text-rose-300"}>R$ {balance.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</span>
+              {" · "}{store.transactions.length} lançamentos
+            </p>
           </div>
         </div>
       </div>
@@ -159,86 +199,89 @@ function DatabasePanel({ expanded, onToggle, store }: { expanded: boolean; onTog
 type BotLandingDemoProps = { store: DemoStore; onStoreChange: (store: DemoStore) => void };
 
 export function BotLandingDemo({ store, onStoreChange }: BotLandingDemoProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { role: "bot", text: "Olá! Sou o bot demonstrativo do Rancho. Você pode me enviar mensagens sobre produção, estoque, financeiro, reprodução e muito mais. Use os dados da fazenda ao lado como referência." }
-  ]);
+  const idRef = useRef(1);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [{ id: 0, role: "bot", text: WELCOME_TEXT, time: "" }]);
   const [input, setInput] = useState("");
-  const [freeUses, setFreeUses] = useState(DEMO_FREE_USES);
-  const [usageLoaded, setUsageLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [typing, setTyping] = useState(false);
   const [dbExpanded, setDbExpanded] = useState(false);
-  const [pendingAction, setPendingAction] = useState<Record<string, unknown> | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [pending, setPending] = useState<DemoBotAction | null>(null);
+  const [flash, setFlash] = useState<StoreSection[]>([]);
+  const [activity, setActivity] = useState<string[]>([]);
+  const [usedExamples, setUsedExamples] = useState<string[]>([]);
+  const storeRef = useRef(store);
+  const pendingRef = useRef(pending);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const timers = useRef<number[]>([]);
 
-  const scrollToBottom = useCallback(() => {
-    const el = messagesEndRef.current;
-    if (!el) return;
-    const container = el.closest("[data-chat-scroll]");
-    if (container) container.scrollTop = container.scrollHeight;
-  }, []);
-
-  useEffect(() => { scrollToBottom(); }, [messages, scrollToBottom]);
+  storeRef.current = store;
+  pendingRef.current = pending;
 
   useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(DEMO_FREE_USES_STORAGE_KEY);
-      const parsed = stored === null ? DEMO_FREE_USES : Number(stored);
-      setFreeUses(Number.isInteger(parsed) && parsed >= 0 && parsed <= DEMO_FREE_USES ? parsed : DEMO_FREE_USES);
-    } catch {
-      setFreeUses(DEMO_FREE_USES);
-    } finally {
-      setUsageLoaded(true);
-    }
+    setMessages((prev) => prev.map((m) => (m.id === 0 && !m.time ? { ...m, time: nowTime() } : m)));
+    const pendingTimers = timers.current;
+    return () => pendingTimers.forEach((t) => window.clearTimeout(t));
   }, []);
 
   useEffect(() => {
-    if (!usageLoaded) return;
-    try {
-      window.localStorage.setItem(DEMO_FREE_USES_STORAGE_KEY, String(freeUses));
-    } catch {
-      // A blocked browser storage should not prevent the demo from working.
-    }
-  }, [freeUses, usageLoaded]);
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [messages, typing]);
 
-  const availableSuggestions = useMemo(
-    () => BOT_EXAMPLES.filter((ex) => !messages.some((m) => m.role === "user" && m.text === ex.text)),
-    [messages]
-  );
+  const suggestions = useMemo(() => {
+    const fresh = BOT_EXAMPLES.filter((ex) => !usedExamples.includes(ex.text));
+    return fresh.length ? fresh : BOT_EXAMPLES;
+  }, [usedExamples]);
 
-  async function sendMessage(text: string, countUse: boolean) {
-    const replyingToPendingAction = Boolean(pendingAction);
-    if (!usageLoaded || !text.trim() || busy || (countUse && freeUses <= 0 && !replyingToPendingAction)) return;
-    setInput("");
-    if (countUse && !replyingToPendingAction) setFreeUses((n) => n - 1);
-    setMessages((prev) => [...prev, { role: "user", text }]);
-    setBusy(true);
+  const lastBot = [...messages].reverse().find((m) => m.role === "bot");
+  const quickReplies = !typing && lastBot === messages[messages.length - 1] ? lastBot?.quickReplies ?? [] : [];
 
-    try {
-      const res = await fetch("/api/demo/bot", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text, store, pendingAction })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (data.store) onStoreChange(data.store as DemoStore);
-      setPendingAction(data.pendingAction || null);
-      setMessages((prev) => [...prev, { role: "bot", text: data.response || "Não consegui processar. Tente uma mensagem sugerida." }]);
-    } catch {
-      setMessages((prev) => [...prev, { role: "bot", text: "Erro de conexão. Tente novamente." }]);
-    } finally {
-      setBusy(false);
-      inputRef.current?.focus();
-    }
+  function later(fn: () => void, ms: number) {
+    timers.current.push(window.setTimeout(fn, ms));
   }
 
-  function sendFreeMessage(text: string) { void sendMessage(text, true); }
-  function sendSuggested(example: BotExample) { void sendMessage(example.text, true); }
+  function send(raw: string) {
+    const text = raw.trim().slice(0, 300);
+    if (!text || typing) return;
+    setInput("");
+    setMessages((prev) => [...prev, { id: idRef.current++, role: "user", text, time: nowTime() }]);
+    setTyping(true);
+
+    const reply = runDemoBot(text, storeRef.current, pendingRef.current);
+    const delay = Math.min(1500, 650 + reply.text.length * 4 + (reply.card ? 250 : 0));
+
+    later(() => {
+      setPending(reply.pending);
+      if (reply.store) onStoreChange(reply.store);
+      if (reply.changed?.length) {
+        setFlash(reply.changed);
+        later(() => setFlash([]), 2200);
+      }
+      if (reply.activity) setActivity((prev) => [reply.activity!, ...prev].slice(0, 4));
+      setMessages((prev) => [
+        ...prev,
+        { id: idRef.current++, role: "bot", text: reply.text, time: nowTime(), card: reply.card, quickReplies: reply.quickReplies, saved: Boolean(reply.store) }
+      ]);
+      setTyping(false);
+      if (window.matchMedia("(min-width: 1024px)").matches) inputRef.current?.focus({ preventScroll: true });
+    }, delay);
+  }
+
+  function sendSuggested(example: BotExample) {
+    setUsedExamples((prev) => (prev.length >= BOT_EXAMPLES.length - 1 ? [] : [...prev, example.text]));
+    send(example.text);
+  }
 
   function reset() {
-    setMessages([{ role: "bot", text: "Demonstração reiniciada. Envie uma mensagem para testar o bot." }]);
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current = [];
+    setTyping(false);
+    setMessages([{ id: idRef.current++, role: "bot", text: "Demonstração reiniciada! 🔄 A fazenda voltou aos dados originais. Manda uma mensagem.", time: nowTime() }]);
     setInput("");
-    setPendingAction(null);
+    setPending(null);
+    setFlash([]);
+    setActivity([]);
+    setUsedExamples([]);
     onStoreChange(JSON.parse(JSON.stringify(INITIAL_DEMO_STORE)) as DemoStore);
   }
 
@@ -253,123 +296,150 @@ export function BotLandingDemo({ store, onStoreChange }: BotLandingDemoProps) {
             Envie uma mensagem e veja o que o bot faria.
           </h2>
           <p className="mt-3 text-base text-slate-300">
-            Experimente mensagens prontas ou escreva as suas. Dados fictícios, sem cadastro.
+            Toque numa mensagem pronta ou escreva a sua. Teste quantas vezes quiser: dados fictícios, sem cadastro.
           </p>
         </div>
 
         <div className="reveal-on-scroll grid gap-4 lg:grid-cols-[0.38fr_0.62fr] lg:items-start">
-          {/* Database panel */}
-          <div className="space-y-3">
-            <DatabasePanel expanded={dbExpanded} onToggle={() => setDbExpanded(!dbExpanded)} store={store} />
-            <div className="hidden items-center gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-4 lg:flex">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-400/15 text-emerald-300">
-                <MessageCircle className="h-4 w-4" />
-              </span>
-              <div className="text-sm">
-                <p className="font-semibold">{freeUses} {freeUses === 1 ? "mensagem livre restante" : "mensagens livres restantes"}</p>
-                <p className="text-xs text-slate-400">Mensagens sugeridas também usam o limite gratuito</p>
-              </div>
+          {/* Database panel + activity */}
+          <div className="order-2 space-y-3 lg:order-1">
+            <DatabasePanel expanded={dbExpanded} onToggle={() => setDbExpanded(!dbExpanded)} store={store} flash={flash} />
+            <div className="rounded-xl border border-white/10 bg-white/[0.04] p-4">
+              <p className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+                <Sparkles className="h-3.5 w-3.5 text-emerald-400" /> O que o bot já salvou
+              </p>
+              {activity.length ? (
+                <ul className="mt-2.5 space-y-1.5">
+                  {activity.map((item, i) => (
+                    <li key={`${item}-${i}`} className="animate-fade-in flex items-center gap-2 text-[12px] text-slate-300">
+                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300"><Check className="h-2.5 w-2.5" /></span>
+                      <span className="truncate">{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-[12px] leading-relaxed text-slate-500">
+                  Confirme uma ação no chat e ela aparece aqui, nos dados acima e no sistema logo abaixo.
+                </p>
+              )}
             </div>
           </div>
 
           {/* Chat */}
-          <div className="overflow-hidden rounded-xl border border-white/10 bg-[#1a2421] shadow-2xl shadow-black/30">
+          <div className="order-1 overflow-hidden rounded-2xl border border-white/10 bg-[#111b17] shadow-2xl shadow-black/40 lg:order-2">
             {/* Chat header */}
-            <div className="flex items-center justify-between border-b border-white/10 bg-[#202c29] px-4 py-3">
+            <div className="flex items-center justify-between border-b border-white/10 bg-[#1b2822] px-4 py-3">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-600 text-white">
+                <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-emerald-600 text-white">
                   <Bot className="h-4 w-4" />
+                  <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#1b2822] bg-emerald-400" />
                 </span>
                 <div>
                   <p className="text-sm font-semibold">Rancho Bot</p>
-                  <p className="text-[10px] text-emerald-300">Demonstração · dados fictícios</p>
+                  <p className="text-[11px] text-emerald-300">{typing ? "digitando…" : "online · Fazenda Modelo"}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="rounded-full bg-white/5 px-2.5 py-1 text-[10px] font-medium text-slate-400 lg:hidden">{freeUses}/{DEMO_FREE_USES} livres</span>
-                <button type="button" onClick={reset} aria-label="Reiniciar" className="rounded-md p-1.5 text-slate-500 transition hover:bg-white/10 hover:text-white">
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              <button type="button" onClick={reset} className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium text-slate-400 transition hover:bg-white/10 hover:text-white">
+                <RotateCcw className="h-3.5 w-3.5" /> Reiniciar
+              </button>
             </div>
 
             {/* Messages */}
-            <div data-chat-scroll className="flex h-[320px] flex-col gap-2.5 overflow-y-auto p-4 sm:h-[370px] [scrollbar-width:thin]">
-              {messages.map((msg, i) => (
-                <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-                  <div className={`max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
+            <div
+              ref={scrollRef}
+              className="flex h-[380px] flex-col gap-2 overflow-y-auto px-3 py-4 sm:h-[420px] sm:px-4 [scrollbar-width:thin]"
+              style={{ backgroundImage: "radial-gradient(rgba(255,255,255,0.035) 1px, transparent 1px)", backgroundSize: "18px 18px" }}
+              aria-live="polite"
+            >
+              {messages.map((msg) => (
+                <div key={msg.id} className={`animate-fade-in flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                  <div className={`relative max-w-[86%] rounded-2xl px-3 pb-1.5 pt-2 text-[13px] leading-relaxed shadow-sm ${
                     msg.role === "user"
-                      ? "rounded-br-md bg-emerald-700 text-white"
-                      : "rounded-bl-md bg-white/10 text-slate-200"
+                      ? "rounded-br-sm bg-emerald-700 text-white"
+                      : "rounded-bl-sm bg-[#22302a] text-slate-100"
                   }`}>
-                    {msg.text}
+                    <p className="whitespace-pre-line">{msg.text}</p>
+                    {msg.card ? <BotCard card={msg.card} /> : null}
+                    <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-white/50">
+                      {msg.saved ? <span className="mr-auto rounded bg-emerald-400/15 px-1.5 py-0.5 font-semibold text-emerald-300">Salvo no sistema</span> : null}
+                      <span>{msg.time}</span>
+                      {msg.role === "user" ? <CheckCheck className="h-3 w-3 text-sky-300" /> : null}
+                    </div>
                   </div>
                 </div>
               ))}
-              {busy ? (
-                <div className="flex justify-start">
-                  <div className="flex items-center gap-2 rounded-2xl rounded-bl-md bg-white/10 px-3.5 py-2.5 text-[13px] text-slate-400">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Processando...
+
+              {typing ? (
+                <div className="animate-fade-in flex justify-start">
+                  <div className="flex items-center gap-1 rounded-2xl rounded-bl-sm bg-[#22302a] px-4 py-3">
+                    {[0, 150, 300].map((d) => (
+                      <span key={d} className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400" style={{ animationDelay: `${d}ms` }} />
+                    ))}
                   </div>
                 </div>
               ) : null}
-              <div ref={messagesEndRef} />
-            </div>
 
-            {/* Suggestions + input */}
-            <div className="border-t border-white/10 bg-[#202c29] p-3">
-              {availableSuggestions.length > 0 ? (
-                <div className="mb-2.5 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-                  {availableSuggestions.map((ex) => (
+              {quickReplies.length ? (
+                <div className="animate-fade-in flex flex-wrap gap-2 pl-1 pt-1">
+                  {quickReplies.map((qr, i) => (
                     <button
-                      key={ex.text}
+                      key={qr}
                       type="button"
-                      onClick={() => sendSuggested(ex)}
-                      disabled={!usageLoaded || busy || (freeUses <= 0 && !pendingAction)}
-                      className="shrink-0 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-400/20 disabled:opacity-50"
+                      onClick={() => send(qr)}
+                      className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition ${
+                        i === 0 && pending
+                          ? "bg-emerald-500 text-white shadow-lg shadow-emerald-900/40 hover:bg-emerald-400"
+                          : "border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+                      }`}
                     >
-                      {ex.label}: &ldquo;{ex.text.length > 25 ? `${ex.text.slice(0, 25)}…` : ex.text}&rdquo;
+                      {qr}
                     </button>
                   ))}
                 </div>
               ) : null}
+            </div>
 
-              <form
-                onSubmit={(e) => { e.preventDefault(); sendFreeMessage(input); }}
-                className="flex items-center gap-2"
-              >
+            {/* Suggestions + input */}
+            <div className="border-t border-white/10 bg-[#1b2822] p-3">
+              <p className="mb-2 px-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Mensagens prontas</p>
+              <div className="mb-2.5 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+                {suggestions.map((ex) => (
+                  <button
+                    key={ex.text}
+                    type="button"
+                    onClick={() => sendSuggested(ex)}
+                    disabled={typing}
+                    title={ex.text}
+                    className="group shrink-0 rounded-xl border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-1.5 text-left transition hover:-translate-y-0.5 hover:border-emerald-400/40 hover:bg-emerald-400/15 disabled:opacity-50"
+                  >
+                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-300/80">{ex.emoji} {ex.label}</span>
+                    <span className="block whitespace-nowrap text-[12px] text-emerald-50">{ex.text}</span>
+                  </button>
+                ))}
+              </div>
+
+              <form onSubmit={(e) => { e.preventDefault(); send(input); }} className="flex items-center gap-2">
                 <input
                   ref={inputRef}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  disabled={!usageLoaded || (freeUses <= 0 && !pendingAction) || busy}
-                  placeholder={freeUses > 0 ? `Escreva sua mensagem (${freeUses} restante${freeUses > 1 ? "s" : ""})...` : pendingAction ? "Confirme ou cancele a ação acima..." : "Mensagens livres esgotadas"}
-                  className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-[13px] text-white outline-none placeholder:text-slate-500 focus:border-emerald-400/40 disabled:cursor-not-allowed disabled:opacity-50"
+                  placeholder={pending ? "Responda 1 para confirmar ou 2 para corrigir…" : "Escreva como no WhatsApp…"}
+                  className="min-w-0 flex-1 rounded-full border border-white/10 bg-white/5 px-4 py-2.5 text-[13px] text-white outline-none placeholder:text-slate-500 focus:border-emerald-400/40"
                   maxLength={300}
+                  aria-label="Mensagem para o bot"
                 />
                 <button
                   type="submit"
-                  disabled={!usageLoaded || !input.trim() || (freeUses <= 0 && !pendingAction) || busy}
+                  disabled={!input.trim() || typing}
                   aria-label="Enviar"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white transition hover:bg-emerald-500 disabled:opacity-40"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white transition hover:bg-emerald-500 disabled:opacity-40"
                 >
                   <Send className="h-4 w-4" />
                 </button>
               </form>
-
-              {freeUses <= 0 ? (
-                <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-400">
-                  <span>As mensagens sugeridas também usam o limite gratuito.</span>
-                  <div className="flex items-center gap-3">
-                    <Link href="/login" className="inline-flex items-center gap-1 font-semibold text-emerald-300 transition hover:text-emerald-200">
-                      Entrar no sistema <ArrowRight className="h-3 w-3" />
-                    </Link>
-                    <button type="button" onClick={reset} className="text-slate-500 transition hover:text-white">
-                      <RotateCcw className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ) : null}
+              <p className="mt-2 px-1 text-center text-[10px] text-slate-500">
+                Simulação para demonstração. No sistema real, o bot usa IA e conversa pelo seu WhatsApp.
+              </p>
             </div>
           </div>
         </div>

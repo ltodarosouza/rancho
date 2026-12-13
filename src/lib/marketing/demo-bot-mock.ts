@@ -545,7 +545,7 @@ export function runDemoBot(message: string, store: DemoStore, pending: DemoBotAc
       if (YES.test(t)) return apply(pending, store);
       if (NO.test(t)) {
         return {
-          text: "Sem problema, não salvei nada. ✋\n\nMe manda a mensagem de novo com a correção, por exemplo trocando o animal ou a quantidade.",
+          text: "Sem problema, não salvei nada. ✋\n\nEscolha outra mensagem abaixo para registrar do jeito certo.",
           pending: null
         };
       }
@@ -602,7 +602,7 @@ function interpret(t: string, original: string, store: DemoStore): DemoBotReply 
     }
     const suggestion = nextCalfCode(store);
     return {
-      text: `Registrando parto da ${mother.name} (${mother.code}) — ${sex === "femea" ? "uma bezerra" : "um bezerro"}. 🐮\n\nQual o brinco da cria? Exemplo: ${suggestion}\nSe quiser, mande também o nome: "${suggestion} nome Pérola".`,
+      text: `Registrando parto da ${mother.name} (${mother.code}) — ${sex === "femea" ? "uma bezerra" : "um bezerro"}. 🐮\n\nQual o brinco da cria? Escolha uma opção abaixo. 👇`,
       quickReplies: [suggestion, `${suggestion} nome ${sex === "femea" ? "Pérola" : "Trovão"}`],
       pending: { kind: "birth_need_code", mother, sex }
     };

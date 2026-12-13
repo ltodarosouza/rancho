@@ -11,6 +11,7 @@ import {
   Database,
   Droplets,
   Home,
+  MessageSquareReply,
   Minus,
   PackageOpen,
   PawPrint,
@@ -20,6 +21,7 @@ import {
   Scale,
   Search,
   Send,
+  Shuffle,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -99,6 +101,8 @@ const BOT_EXAMPLES: BotExample[] = [
    BOT LANDING DEMO
    ═══════════════════════════════════════════════════════ */
 
+const SUGGESTIONS_PER_PAGE = 4;
+
 type ChatMessage = { id: number; role: "user" | "bot"; text: string; time: string; card?: DemoBotCard; quickReplies?: string[]; saved?: boolean };
 type StoreSection = "animals" | "stock" | "production" | "transactions";
 
@@ -115,7 +119,7 @@ function nowTime() {
 }
 
 const WELCOME_TEXT =
-  "Olá! 👋 Sou o Rancho Bot da Fazenda Modelo.\n\nMe mande mensagens como você mandaria no WhatsApp: produção, compras, partos, vacinas, financeiro… Eu entendo, peço confirmação e salvo no sistema.\n\nToque numa sugestão abaixo ou escreva a sua.";
+  "Olá! 👋 Sou o Rancho Bot da Fazenda Modelo.\n\nMe mande mensagens como você mandaria no WhatsApp: produção, compras, partos, vacinas, financeiro… Eu entendo, peço confirmação e salvo no sistema.\n\nEscolha uma mensagem pronta logo abaixo. 👇";
 
 function BotCard({ card }: { card: DemoBotCard }) {
   const tone = CARD_TONES[card.tone];
@@ -201,7 +205,8 @@ type BotLandingDemoProps = { store: DemoStore; onStoreChange: (store: DemoStore)
 export function BotLandingDemo({ store, onStoreChange }: BotLandingDemoProps) {
   const idRef = useRef(1);
   const [messages, setMessages] = useState<ChatMessage[]>(() => [{ id: 0, role: "bot", text: WELCOME_TEXT, time: "" }]);
-  const [input, setInput] = useState("");
+  const [suggestionPage, setSuggestionPage] = useState(0);
+  const [dismissedReplies, setDismissedReplies] = useState<number | null>(null);
   const [typing, setTyping] = useState(false);
   const [dbExpanded, setDbExpanded] = useState(false);
   const [pending, setPending] = useState<DemoBotAction | null>(null);
@@ -211,7 +216,6 @@ export function BotLandingDemo({ store, onStoreChange }: BotLandingDemoProps) {
   const storeRef = useRef(store);
   const pendingRef = useRef(pending);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const timers = useRef<number[]>([]);
 
   storeRef.current = store;
@@ -230,11 +234,15 @@ export function BotLandingDemo({ store, onStoreChange }: BotLandingDemoProps) {
 
   const suggestions = useMemo(() => {
     const fresh = BOT_EXAMPLES.filter((ex) => !usedExamples.includes(ex.text));
-    return fresh.length ? fresh : BOT_EXAMPLES;
-  }, [usedExamples]);
+    const pool = fresh.length >= SUGGESTIONS_PER_PAGE ? fresh : BOT_EXAMPLES;
+    const start = (suggestionPage * SUGGESTIONS_PER_PAGE) % pool.length;
+    return Array.from({ length: Math.min(SUGGESTIONS_PER_PAGE, pool.length) }, (_, i) => pool[(start + i) % pool.length]);
+  }, [usedExamples, suggestionPage]);
 
-  const lastBot = [...messages].reverse().find((m) => m.role === "bot");
-  const quickReplies = !typing && lastBot === messages[messages.length - 1] ? lastBot?.quickReplies ?? [] : [];
+  const lastMessage = messages[messages.length - 1];
+  const quickReplies =
+    !typing && lastMessage?.role === "bot" && dismissedReplies !== lastMessage.id ? lastMessage.quickReplies ?? [] : [];
+  const awaitingConfirm = Boolean(pending) && quickReplies.length > 0;
 
   function later(fn: () => void, ms: number) {
     timers.current.push(window.setTimeout(fn, ms));
@@ -243,7 +251,6 @@ export function BotLandingDemo({ store, onStoreChange }: BotLandingDemoProps) {
   function send(raw: string) {
     const text = raw.trim().slice(0, 300);
     if (!text || typing) return;
-    setInput("");
     setMessages((prev) => [...prev, { id: idRef.current++, role: "user", text, time: nowTime() }]);
     setTyping(true);
 
@@ -263,12 +270,12 @@ export function BotLandingDemo({ store, onStoreChange }: BotLandingDemoProps) {
         { id: idRef.current++, role: "bot", text: reply.text, time: nowTime(), card: reply.card, quickReplies: reply.quickReplies, saved: Boolean(reply.store) }
       ]);
       setTyping(false);
-      if (window.matchMedia("(min-width: 1024px)").matches) inputRef.current?.focus({ preventScroll: true });
     }, delay);
   }
 
   function sendSuggested(example: BotExample) {
-    setUsedExamples((prev) => (prev.length >= BOT_EXAMPLES.length - 1 ? [] : [...prev, example.text]));
+    setUsedExamples((prev) => (prev.length >= BOT_EXAMPLES.length - SUGGESTIONS_PER_PAGE ? [] : [...prev, example.text]));
+    setSuggestionPage(0);
     send(example.text);
   }
 
@@ -276,8 +283,9 @@ export function BotLandingDemo({ store, onStoreChange }: BotLandingDemoProps) {
     timers.current.forEach((t) => window.clearTimeout(t));
     timers.current = [];
     setTyping(false);
-    setMessages([{ id: idRef.current++, role: "bot", text: "Demonstração reiniciada! 🔄 A fazenda voltou aos dados originais. Manda uma mensagem.", time: nowTime() }]);
-    setInput("");
+    setMessages([{ id: idRef.current++, role: "bot", text: "Demonstração reiniciada! 🔄 A fazenda voltou aos dados originais. Escolha uma mensagem abaixo.", time: nowTime() }]);
+    setSuggestionPage(0);
+    setDismissedReplies(null);
     setPending(null);
     setFlash([]);
     setActivity([]);
@@ -296,7 +304,7 @@ export function BotLandingDemo({ store, onStoreChange }: BotLandingDemoProps) {
             Envie uma mensagem e veja o que o bot faria.
           </h2>
           <p className="mt-3 text-base text-slate-300">
-            Toque numa mensagem pronta ou escreva a sua. Teste quantas vezes quiser: dados fictícios, sem cadastro.
+            Toque numa mensagem pronta e acompanhe o bot registrando tudo. Teste quantas vezes quiser: dados fictícios, sem cadastro.
           </p>
         </div>
 
@@ -379,66 +387,83 @@ export function BotLandingDemo({ store, onStoreChange }: BotLandingDemoProps) {
                 </div>
               ) : null}
 
-              {quickReplies.length ? (
-                <div className="animate-fade-in flex flex-wrap gap-2 pl-1 pt-1">
-                  {quickReplies.map((qr, i) => (
-                    <button
-                      key={qr}
-                      type="button"
-                      onClick={() => send(qr)}
-                      className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition ${
-                        i === 0 && pending
-                          ? "bg-emerald-500 text-white shadow-lg shadow-emerald-900/40 hover:bg-emerald-400"
-                          : "border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
-                      }`}
-                    >
-                      {qr}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
             </div>
 
-            {/* Suggestions + input */}
-            <div className="border-t border-white/10 bg-[#1b2822] p-3">
-              <p className="mb-2 px-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Mensagens prontas</p>
-              <div className="mb-2.5 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-                {suggestions.map((ex) => (
+            {/* Mensagens prontas (única forma de conversar na demo) */}
+            <div className="border-t border-white/10 bg-[#16221d] p-3 sm:p-4">
+              {quickReplies.length ? (
+                <div key={`qr-${lastMessage.id}`} className="animate-fade-in">
+                  <p className="mb-2.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                    <MessageSquareReply className="h-3.5 w-3.5 text-emerald-400" />
+                    {awaitingConfirm ? "O bot está esperando sua resposta" : "Responda ao bot"}
+                  </p>
+                  <div className={`grid gap-2 ${quickReplies.length === 2 ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-2"}`}>
+                    {quickReplies.map((qr, i) => {
+                      const isConfirm = /confirmar/i.test(qr);
+                      const isFix = /corrigir/i.test(qr);
+                      const primary = i === 0;
+                      return (
+                        <button
+                          key={qr}
+                          type="button"
+                          onClick={() => send(qr)}
+                          className={`flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-[13px] font-semibold transition active:scale-[0.98] ${
+                            primary
+                              ? "bg-emerald-500 text-white shadow-lg shadow-emerald-950/50 hover:bg-emerald-400"
+                              : "border border-white/10 bg-white/[0.04] text-slate-200 hover:border-white/20 hover:bg-white/[0.08]"
+                          }`}
+                        >
+                          {isConfirm ? <Check className="h-4 w-4" /> : isFix ? <Pencil className="h-3.5 w-3.5" /> : null}
+                          {isConfirm ? "Confirmar" : isFix ? "Corrigir" : qr}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <button
-                    key={ex.text}
                     type="button"
-                    onClick={() => sendSuggested(ex)}
-                    disabled={typing}
-                    title={ex.text}
-                    className="group shrink-0 rounded-xl border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-1.5 text-left transition hover:-translate-y-0.5 hover:border-emerald-400/40 hover:bg-emerald-400/15 disabled:opacity-50"
+                    onClick={() => setDismissedReplies(lastMessage.id)}
+                    className="mx-auto mt-2.5 block text-[11px] text-slate-500 transition hover:text-slate-300"
                   >
-                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-300/80">{ex.emoji} {ex.label}</span>
-                    <span className="block whitespace-nowrap text-[12px] text-emerald-50">{ex.text}</span>
+                    Escolher outra mensagem
                   </button>
-                ))}
-              </div>
-
-              <form onSubmit={(e) => { e.preventDefault(); send(input); }} className="flex items-center gap-2">
-                <input
-                  ref={inputRef}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  placeholder={pending ? "Responda 1 para confirmar ou 2 para corrigir…" : "Escreva como no WhatsApp…"}
-                  className="min-w-0 flex-1 rounded-full border border-white/10 bg-white/5 px-4 py-2.5 text-[13px] text-white outline-none placeholder:text-slate-500 focus:border-emerald-400/40"
-                  maxLength={300}
-                  aria-label="Mensagem para o bot"
-                />
-                <button
-                  type="submit"
-                  disabled={!input.trim() || typing}
-                  aria-label="Enviar"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white transition hover:bg-emerald-500 disabled:opacity-40"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </form>
-              <p className="mt-2 px-1 text-center text-[10px] text-slate-500">
-                Simulação para demonstração. No sistema real, o bot usa IA e conversa pelo seu WhatsApp.
+                </div>
+              ) : (
+                <div className="animate-fade-in">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-medium text-slate-400">Toque numa mensagem para enviar</p>
+                    <button
+                      type="button"
+                      onClick={() => setSuggestionPage((p) => p + 1)}
+                      disabled={typing}
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-emerald-300 transition hover:bg-emerald-400/10 disabled:opacity-40"
+                    >
+                      <Shuffle className="h-3 w-3" /> Outras
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {suggestions.map((ex) => (
+                      <button
+                        key={ex.text}
+                        type="button"
+                        onClick={() => sendSuggested(ex)}
+                        disabled={typing}
+                        className="group flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2.5 text-left transition hover:border-emerald-400/30 hover:bg-emerald-400/[0.06] active:scale-[0.99] disabled:pointer-events-none disabled:opacity-40"
+                      >
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-base transition group-hover:bg-emerald-400/15">
+                          {ex.emoji}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 group-hover:text-emerald-300/80">{ex.label}</span>
+                          <span className="mt-0.5 block text-[13px] leading-snug text-slate-100">{ex.text}</span>
+                        </span>
+                        <Send className="h-3.5 w-3.5 shrink-0 text-slate-600 transition group-hover:translate-x-0.5 group-hover:text-emerald-300" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <p className="mt-3 text-center text-[10px] text-slate-600">
+                Simulação com dados fictícios · No sistema real, você escreve livremente pelo WhatsApp
               </p>
             </div>
           </div>
